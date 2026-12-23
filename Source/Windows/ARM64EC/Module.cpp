@@ -562,6 +562,11 @@ static void RethrowGuestException(const EXCEPTION_RECORD& Rec, ARM64_NT_CONTEXT&
 
   BOOL FirstChance = TRUE;
   EXCEPTION_RECORD GuestRec = FEX::Windows::HandleGuestException(Fault, Rec, GuestContext.Pc, GuestContext.X8, GuestContext.X0, FirstChance);
+  if (Fault.Signal == FEXCore::Core::FAULT_SIGSEGV && Fault.TrapNo == FEXCore::X86State::X86_TRAPNO_PF) {
+    const auto Msg = fextl::fmt::format("execute fault: raising {:X} at {:X} rsp {:X} first chance {}", GuestRec.ExceptionCode,
+                                        reinterpret_cast<uint64_t>(GuestRec.ExceptionAddress), GuestContext.Sp, FirstChance);
+    FEX::Windows::Logging::ForceLog(Msg.c_str());
+  }
   if (GuestRec.ExceptionCode == EXCEPTION_SINGLE_STEP) {
     GuestContext.Cpsr &= ~(1 << 21); // PSTATE.SS
   } else if (GuestRec.ExceptionCode == EXCEPTION_BREAKPOINT) {
@@ -805,6 +810,12 @@ bool ResetToConsistentStateImpl(const ThreadCPUArea CPUArea, EXCEPTION_RECORD* E
   }
 
   if (IsEmulatorStackAddress(CPUArea, reinterpret_cast<uint64_t>(__builtin_frame_address(0)))) {
+    if (const auto& Fault = Thread->CurrentFrame->SynchronousFaultData;
+        Fault.FaultToTopAndGeneratedException && Fault.Signal == FEXCore::Core::FAULT_SIGSEGV && Fault.TrapNo == FEXCore::X86State::X86_TRAPNO_PF) {
+      const auto Msg = fextl::fmt::format("execute fault: rethrowing to guest, host code {:X} rip {:X}", NativeContext->Pc,
+                                          Thread->CurrentFrame->State.rip);
+      FEX::Windows::Logging::ForceLog(Msg.c_str());
+    }
     Exception::RethrowGuestException(*Exception, *NativeContext);
     LogMan::Msg::DFmt("Rethrowing onto guest stack: {:X}", NativeContext->Sp);
     return true;

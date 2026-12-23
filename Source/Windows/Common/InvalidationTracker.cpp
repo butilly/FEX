@@ -6,7 +6,10 @@
 #include <FEXCore/Core/Context.h>
 #include <FEXCore/Config/Config.h>
 #include <FEXCore/Debug/InternalThreadState.h>
+#include <FEXCore/fextl/fmt.h>
 #include "InvalidationTracker.h"
+#include "Logging.h"
+#include <atomic>
 #include <windef.h>
 #include <winternl.h>
 
@@ -248,7 +251,64 @@ bool InvalidationTracker::BeginUntrackedWriteLocked(uint64_t Address, uint64_t S
   return ProtectRWXIntervalsInternal(Address, Size, true);
 }
 
+bool InvalidationTracker::ResyncExecutableRange(uint64_t Address) {
+  // The tracked executable set can miss a protection change (an unobserved protect, or a race between a protect and its
+  // notification). Before reporting an address as non-executable, ask the kernel: if the page really is executable, track it
+  // like a protection notification would have, so the guest runs it instead of taking a spurious execute fault.
+  MEMORY_BASIC_INFORMATION Info;
+  if (NtQueryVirtualMemory(NtCurrentProcess(), reinterpret_cast<void*>(Address), MemoryBasicInformation, &Info, sizeof(Info), nullptr)) {
+    return false;
+  }
+
+  const ULONG Prot = Info.Protect;
+  const bool HasExec = ProtHasExec(Prot) && !(Prot & PAGE_GUARD);
+  const uint64_t Base = reinterpret_cast<uint64_t>(Info.BaseAddress);
+  const uint64_t End = Base + Info.RegionSize;
+
+  std::unique_lock Lock(IntervalsLock);
+  const bool EffectiveExec = Info.State == MEM_COMMIT && (HasExec || (DEPDisabled && ProtIsReadable(Prot) && !(Prot & PAGE_GUARD)));
+  if (!EffectiveExec) {
+    // The decoder re-queries the same address for every byte it peeks; log each page once in a row
+    static std::atomic<uint64_t> LastLoggedPage {~0ULL};
+    const uint64_t Page = Address & FEXCore::Utils::FEX_PAGE_MASK;
+    if (LastLoggedPage.exchange(Page, std::memory_order_relaxed) == Page) {
+      return false;
+    }
+    const auto Msg = fextl::fmt::format("noexec query {:X}: state {:X} prot {:X} type {:X} region {:X}-{:X} alloc {:X} allocprot {:X}", Address,
+                                        Info.State, Prot, Info.Type, Base, End, reinterpret_cast<uint64_t>(Info.AllocationBase), Info.AllocationProtect);
+    FEX::Windows::Logging::ForceLog(Msg.c_str());
+    return false;
+  }
+
+  if (XIntervals.Query(Address).Enclosed) {
+    // Raced with a notification that already added it
+    return true;
+  }
+
+  FEXCore::IntervalList<uint64_t>::Interval ProtInterval {Base, End};
+  XIntervals.Insert(ProtInterval);
+  if (ProtIsWritable(Prot)) {
+    RWXIntervals.Insert(ProtInterval);
+  }
+  if (DEPDisabled && !HasExec) {
+    DEPPromotedIntervals.Insert(ProtInterval);
+  }
+  const auto Msg = fextl::fmt::format("exec range resync {:X}: region {:X}-{:X} prot {:X} type {:X}", Address, Base, End, Prot, Info.Type);
+  FEX::Windows::Logging::ForceLog(Msg.c_str());
+  // No invalidation is needed: no code can have been compiled from a range that was tracked as non-executable.
+  return true;
+}
+
 FEXCore::HLE::ExecutableRangeInfo InvalidationTracker::QueryExecutableRange(uint64_t Address) {
+  bool Enclosed;
+  {
+    std::shared_lock Lock(IntervalsLock);
+    Enclosed = XIntervals.Query(Address).Enclosed;
+  }
+  if (!Enclosed && !ResyncExecutableRange(Address)) {
+    return {};
+  }
+
   std::shared_lock Lock(IntervalsLock);
   const auto XResult = XIntervals.Query(Address);
   if (!XResult.Enclosed) {
