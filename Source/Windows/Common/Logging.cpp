@@ -3,6 +3,7 @@
 #include <FEXCore/Config/Config.h>
 #include <FEXCore/Utils/LogManager.h>
 
+#include <atomic>
 #include <cstdio>
 #include <ntstatus.h>
 #include <windef.h>
@@ -39,6 +40,22 @@ void UnimplementedLog(const char* Func) {
 }
 } // namespace FEX::Windows::Logging
 namespace FEX::Windows::Logging {
+void ForceLog(const char* Message) {
+  static std::atomic<uint32_t> Count {};
+  static constexpr uint32_t MaxLines = 96;
+  const auto N = Count.fetch_add(1, std::memory_order_relaxed);
+  if (N >= MaxLines) {
+    return;
+  }
+  static auto DbgOut =
+    reinterpret_cast<void (*)(const char*)>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "__wine_dbg_output"));
+  if (!DbgOut) {
+    return;
+  }
+  const auto Output = fextl::fmt::format("FEXGN {:X} {}{}\n", GetCurrentThreadId(), Message, N + 1 == MaxLines ? " (further FEXGN lines suppressed)" : "");
+  DbgOut(Output.c_str());
+}
+
 void Init() {
   FEX_CONFIG_OPT(SilentLog, SILENTLOG);
   if (SilentLog()) {

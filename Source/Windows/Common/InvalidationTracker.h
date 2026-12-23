@@ -42,6 +42,8 @@ public:
   FEXCore::HLE::ExecutableRangeInfo QueryExecutableRange(uint64_t Address);
 
 private:
+  // Re-reads the protection of a page the tracker holds as non-executable; tracks it and returns true when it is executable.
+  bool ResyncExecutableRange(uint64_t Address);
   void DetectMonoBackpatcherBlock(FEXCore::Core::InternalThreadState* Thread, uint64_t HostPC);
   void DisableSMCDetection();
   void InvalidateIntervalInternal(uint64_t Address, uint64_t Size);
