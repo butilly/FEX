@@ -341,6 +341,20 @@ endif()
 if (ENABLE_FEX_ALLOCATOR)
   # The rpmalloc subproject that all FEXCore fextl objects allocate through.
   add_subdirectory(External/rpmalloc/)
+  if (MINGW)
+    # rpmalloc reserves a 256MB span per page type for every thread heap. Under Wine on a 39-bit host
+    # (512GB user address space) that caps games that keep hundreds of threads alive, so build the
+    # Windows modules with 64MB spans (still one 64MB large page per span).
+    set(RPMALLOC_SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/External/rpmalloc/rpmalloc)
+    file(READ ${RPMALLOC_SRC_DIR}/rpmalloc.c RPMALLOC_SRC)
+    string(REPLACE "#define SPAN_SIZE (256 * 1024 * 1024)" "#define SPAN_SIZE (64 * 1024 * 1024)" RPMALLOC_SRC_WIN "${RPMALLOC_SRC}")
+    if (RPMALLOC_SRC_WIN STREQUAL RPMALLOC_SRC)
+      message(FATAL_ERROR "rpmalloc SPAN_SIZE definition not found")
+    endif()
+    file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/rpmalloc-win/rpmalloc.c "${RPMALLOC_SRC_WIN}")
+    set_property(TARGET rpmalloc PROPERTY SOURCES ${CMAKE_CURRENT_BINARY_DIR}/rpmalloc-win/rpmalloc.c)
+    target_include_directories(rpmalloc PRIVATE ${RPMALLOC_SRC_DIR})
+  endif()
 elseif (NOT MINGW)
   message (STATUS
     " FEX allocator is disabled!\n"
