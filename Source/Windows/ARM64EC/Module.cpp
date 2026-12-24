@@ -633,6 +633,19 @@ extern "C" void SyncThreadContext(CONTEXT* Context) {
                                                (1U << FEXCore::X86State::RFLAG_ZF_RAW_LOC) | (1U << FEXCore::X86State::RFLAG_SF_RAW_LOC) |
                                                (1U << FEXCore::X86State::RFLAG_TF_RAW_LOC)};
 
+  // Guest code never runs on this thread's emulator stack. A resume context whose RSP points into it, targeting the RIP
+  // the thread was last cooperatively suspended at, carries a host stack pointer that leaked in while a second suspend
+  // landed in the resume window. Loading it makes the guest push and pop over FEX's own frames and return to garbage.
+  // The JIT state saved at that suspend is still consistent (no guest code ran since), so resume from it instead.
+  const auto CPUArea = GetCPUArea();
+  const auto& State = Thread->CurrentFrame->State;
+  if ((Context->ContextFlags & CONTEXT_CONTROL) == CONTEXT_CONTROL && IsEmulatorStackAddress(CPUArea, Context->Rsp) &&
+      Context->Rip == State.rip && !IsEmulatorStackAddress(CPUArea, State.gregs[FEXCore::X86State::REG_RSP])) {
+    LogMan::Msg::IFmt("Resume context RSP {:X} is on the emulator stack at RIP {:X}, keeping saved RSP {:X}", Context->Rsp,
+                      Context->Rip, State.gregs[FEXCore::X86State::REG_RSP]);
+    return;
+  }
+
   uint32_t StateEFlags = CTX->ReconstructCompactedEFLAGS(Thread, false, nullptr, 0);
   Context->EFlags = (Context->EFlags & ECValidEFlagsMask) | (StateEFlags & ~ECValidEFlagsMask);
   Exception::LoadStateFromECContext(Thread, *Context);
@@ -799,6 +812,9 @@ bool ResetToConsistentStateImpl(const ThreadCPUArea CPUArea, EXCEPTION_RECORD* E
     Exception::ReconstructThreadState(Thread, *NativeContext);
     *NativeContext = Exception::StoreStateToPackedECContext(Thread, NativeContext->Fpcr, NativeContext->Fpsr);
     LogMan::Msg::DFmt("Suspending: RIP: {:X} SP: {:X}", NativeContext->Pc, NativeContext->Sp);
+    if (IsEmulatorStackAddress(CPUArea, NativeContext->Sp)) {
+      LogMan::Msg::EFmt("Suspend with guest RSP on the emulator stack: RIP {:X} SP {:X}", NativeContext->Pc, NativeContext->Sp);
+    }
     CPUArea.Area->InSimulation = 0;
     *CPUArea.Area->SuspendDoorbell = 0;
     return true;
