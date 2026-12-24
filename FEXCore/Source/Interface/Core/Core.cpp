@@ -87,6 +87,14 @@ ContextImpl::ContextImpl(const FEXCore::HostFeatures& Features)
     // When operating in 32-bit mode, the virtual memory we care about is only the lower 32-bits.
     Config.VirtualMemSize = 1ULL << 32;
   }
+#ifdef _M_ARM64EC
+  else {
+    // Every guest thread reserves VirtualMemSize / 4096 * 8 bytes of L2 page pointers. Under Wine on a 39-bit host the
+    // whole user address space is 512GB, so 128MB per thread caps games that keep hundreds of threads alive.
+    // Addresses above 16GB still work: L2 entries are checked against the full guest address and simply alias.
+    Config.VirtualMemSize = 1ULL << 34;
+  }
+#endif
 
   if (Config.BlockJITNaming() || Config.GlobalJITNaming() || Config.LibraryJITNaming()) {
     // Only initialize symbols file if enabled. Ensures we don't pollute /tmp with empty files.

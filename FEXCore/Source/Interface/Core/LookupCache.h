@@ -465,7 +465,13 @@ private:
   constexpr static size_t MIN_L1_ENTRIES = 8 * 1024;        // Must be a power of 2
   constexpr static size_t MAX_L1_ENTRIES = 1 * 1024 * 1024; // Must be a power of 2
 
+#ifdef _M_ARM64EC
+  // Per-thread reservation; keep it small so Wine's address space fits many emulated threads.
+  // Running out only clears this thread's L2, which refills from L3.
+  constexpr static size_t CODE_SIZE = 64 * 1024 * 1024;
+#else
   constexpr static size_t CODE_SIZE = 128 * 1024 * 1024;
+#endif
   constexpr static size_t SIZE_PER_PAGE = FEXCore::Utils::FEX_PAGE_SIZE * sizeof(LookupCacheEntry);
   constexpr static size_t MAX_L1_SIZE = MAX_L1_ENTRIES * sizeof(LookupCacheEntry);
 
