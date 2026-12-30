@@ -527,6 +527,29 @@ void TraceGridCopy(const WOW64_CONTEXT& Guest, const EXCEPTION_RECORD& Record) {
     GetCurrentThreadId(), Guest.Eip, Record.ExceptionInformation[0], Record.ExceptionInformation[1],
     Guest.Esi, Guest.Edi, Guest.Ecx, Valid, Frame[0], Frame[1], Frame[2], Frame[3]);
   GridDebugOut(Line.c_str());
+  if (!Valid || Frame[0] != 0xaa141c || Guest.Ebp > 0xffffffc0U ||
+      Record.ExceptionInformation[0] != 0 || Record.ExceptionInformation[1] != Frame[2]) {
+    return;
+  }
+
+  // The copy helper saved four registers after the three memcpy arguments.
+  // At EBP+0x24: wrapper return, context, input, length, caller return, input, length.
+  uint32_t Outer[7] {};
+  const bool Wrapper = Read(Guest.Ebp + 0x24, Outer, sizeof(Outer)) && Outer[0] == 0x7294c0;
+  const bool SameInput = Wrapper && Outer[2] == Frame[2] && Outer[5] == Frame[2];
+  uint8_t Op {};
+  uint32_t Rel {};
+  const bool Direct = Wrapper && Outer[4] >= 0x401005 && Outer[4] < 0xf03a30 &&
+                      Read(Outer[4] - 5, &Op, sizeof(Op)) && Op == 0xe8 &&
+                      Read(Outer[4] - 4, &Rel, sizeof(Rel)) && Outer[4] + Rel == 0x7294b0U;
+  MEMORY_BASIC_INFORMATION Info {};
+  const auto Status = NtQueryVirtualMemory(NtCurrentProcess(), reinterpret_cast<void*>(static_cast<uintptr_t>(Frame[2])),
+                                           MemoryBasicInformation, &Info, sizeof(Info), nullptr);
+  const auto Caller = fextl::fmt::format(
+    "GRID2-origin wrapper={} direct={} callerRet={:X} sameInput={} length={} sameLength={} query={:X} state={:X} protect={:X} type={:X}\n",
+    Wrapper, Direct, Direct ? Outer[4] : 0U, SameInput, SameInput ? Outer[3] : 0U, Wrapper && Outer[3] == Outer[6],
+    static_cast<uint32_t>(Status), Info.State, Info.Protect, Info.Type);
+  GridDebugOut(Caller.c_str());
 }
 } // namespace
 
@@ -554,7 +577,7 @@ void BTCpuProcessInit() {
     GridDebugOut = reinterpret_cast<decltype(GridDebugOut)>(GetProcAddress(NtDll, "__wine_dbg_output"));
     GridRead = reinterpret_cast<ReadGuestFn>(GetProcAddress(NtDll, "NtReadVirtualMemory"));
     if (GridDebugOut && GridRead) {
-      GridDebugOut("GRID2-copy diagnostic ready\n");
+      GridDebugOut("GRID2-origin diagnostic ready\n");
     }
   }
   OvercommitTracker.emplace(IsWine);
