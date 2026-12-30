@@ -495,6 +495,64 @@ public:
   }
 };
 
+namespace {
+void (*GridDebugOut)(const char*);
+using ReadGuestFn = NTSTATUS (NTAPI *)(HANDLE, const void*, void*, SIZE_T, SIZE_T*);
+ReadGuestFn GridRead;
+
+void TraceGridCopy(const WOW64_CONTEXT& Guest, const EXCEPTION_RECORD& Record) {
+  // The x86 VC10 memcpy REP MOVSD site has saved EDI and ESI below EBP.
+  if (!GridDebugOut || !GridRead || Record.ExceptionCode != EXCEPTION_ACCESS_VIOLATION ||
+      Record.NumberParameters < 2 || (Guest.Eip & 0xffff) != 0x1ed7 || Guest.Ebp != Guest.Esp + 8 ||
+      Guest.Ebp > 0xffffffecU) {
+    return;
+  }
+  auto Read = [](uintptr_t Address, void* Data, SIZE_T Size) {
+    SIZE_T Done {};
+    return GridRead(NtCurrentProcess(), reinterpret_cast<const void*>(Address), Data, Size, &Done) == 0 && Done == Size;
+  };
+  uint16_t Opcode {};
+  if (!Read(Guest.Eip, &Opcode, sizeof(Opcode)) || Opcode != 0xa5f3) {
+    return;
+  }
+  static std::atomic_flag Reported = ATOMIC_FLAG_INIT;
+  if (Reported.test_and_set()) {
+    return;
+  }
+  // Only the return address and three arguments. Never follow the copy pointers.
+  uint32_t Frame[4] {};
+  const bool Valid = Read(Guest.Ebp + 4, Frame, sizeof(Frame));
+  const auto Line = fextl::fmt::format(
+    "GRID2-copy tid={:X} eip={:X} access={} fault={:X} esi={:X} edi={:X} ecx={:X} frame={} ret={:X} dst={:X} src={:X} bytes={}\n",
+    GetCurrentThreadId(), Guest.Eip, Record.ExceptionInformation[0], Record.ExceptionInformation[1],
+    Guest.Esi, Guest.Edi, Guest.Ecx, Valid, Frame[0], Frame[1], Frame[2], Frame[3]);
+  GridDebugOut(Line.c_str());
+  if (!Valid || Frame[0] != 0xaa141c || Guest.Ebp > 0xffffffc0U ||
+      Record.ExceptionInformation[0] != 0 || Record.ExceptionInformation[1] != Frame[2]) {
+    return;
+  }
+
+  // The copy helper saved four registers after the three memcpy arguments.
+  // At EBP+0x24: wrapper return, context, input, length, caller return, input, length.
+  uint32_t Outer[7] {};
+  const bool Wrapper = Read(Guest.Ebp + 0x24, Outer, sizeof(Outer)) && Outer[0] == 0x7294c0;
+  const bool SameInput = Wrapper && Outer[2] == Frame[2] && Outer[5] == Frame[2];
+  uint8_t Op {};
+  uint32_t Rel {};
+  const bool Direct = Wrapper && Outer[4] >= 0x401005 && Outer[4] < 0xf03a30 &&
+                      Read(Outer[4] - 5, &Op, sizeof(Op)) && Op == 0xe8 &&
+                      Read(Outer[4] - 4, &Rel, sizeof(Rel)) && Outer[4] + Rel == 0x7294b0U;
+  MEMORY_BASIC_INFORMATION Info {};
+  const auto Status = NtQueryVirtualMemory(NtCurrentProcess(), reinterpret_cast<void*>(static_cast<uintptr_t>(Frame[2])),
+                                           MemoryBasicInformation, &Info, sizeof(Info), nullptr);
+  const auto Caller = fextl::fmt::format(
+    "GRID2-origin wrapper={} direct={} callerRet={:X} sameInput={} length={} sameLength={} query={:X} state={:X} protect={:X} type={:X}\n",
+    Wrapper, Direct, Direct ? Outer[4] : 0U, SameInput, SameInput ? Outer[3] : 0U, Wrapper && Outer[3] == Outer[6],
+    static_cast<uint32_t>(Status), Info.State, Info.Protect, Info.Type);
+  GridDebugOut(Caller.c_str());
+}
+} // namespace
+
 void BTCpuProcessInit() {
   FEX::Windows::InitCRTProcess();
   FEX::Windows::SetupThreadHandlers();
@@ -515,6 +573,13 @@ void BTCpuProcessInit() {
   SyscallHandler = fextl::make_unique<WowSyscallHandler>();
   const auto NtDll = GetModuleHandleW(L"ntdll.dll");
   const bool IsWine = !!GetProcAddress(NtDll, "wine_get_version");
+  if (IsWine && (ExecutableName == "grid2.exe" || ExecutableName == "grid2_avx.exe")) {
+    GridDebugOut = reinterpret_cast<decltype(GridDebugOut)>(GetProcAddress(NtDll, "__wine_dbg_output"));
+    GridRead = reinterpret_cast<ReadGuestFn>(GetProcAddress(NtDll, "NtReadVirtualMemory"));
+    if (GridDebugOut && GridRead) {
+      GridDebugOut("GRID2-origin diagnostic ready\n");
+    }
+  }
   OvercommitTracker.emplace(IsWine);
 
   FEX::Windows::Allocator::SetupHooks(NtDll);
@@ -787,6 +852,7 @@ bool BTCpuResetToConsistentStateImpl(EXCEPTION_POINTERS* Ptrs) {
   LogMan::Msg::DFmt("Reconstructing context");
 
   WOW64_CONTEXT* WowContext = Context::ReconstructWowContext(Context);
+  TraceGridCopy(*WowContext, *Exception);
   LogMan::Msg::DFmt("pc: {:X} eip: {:X} code: {:X}", Context->Pc, WowContext->Eip, Exception->ExceptionCode);
 
   auto& Fault = Thread->CurrentFrame->SynchronousFaultData;
