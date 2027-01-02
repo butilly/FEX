@@ -1,6 +1,5 @@
 cmake_minimum_required(VERSION 3.14)
 project(FEXLinuxTests)
-
 set(CMAKE_CXX_STANDARD 20)
 
 set(GENERATE_GUEST_INSTALL_TARGETS TRUE)
@@ -31,7 +30,14 @@ foreach(TEST ${TESTS})
   target_include_directories(${TEST_NAME}.${BITNESS} PRIVATE include/)
 endforeach()
 
+if (BITNESS EQUAL 32)
+  target_compile_options(signal_sra_state.32 PRIVATE -fno-pie -fno-pie)
+  target_link_libraries(signal_sra_state.32 PRIVATE -fno-pie -fno-pie -no-pie)
+endif()
+
 target_link_libraries(pthread_cancel.${BITNESS} PRIVATE pthread)
+
+target_link_libraries(rlimit_data_pthread.${BITNESS} PRIVATE pthread)
 
 target_link_options(smc-1-dynamic.${BITNESS} PRIVATE -z execstack)
 

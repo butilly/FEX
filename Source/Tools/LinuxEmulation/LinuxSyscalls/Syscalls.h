@@ -286,8 +286,9 @@ public:
 
 
   ///// VMA (Virtual Memory Area) tracking /////
-  static bool HandleSegfault(FEXCore::Core::InternalThreadState* Thread, int Signal, void* info, void* ucontext);
+  static bool HandleSegfault(FEX::HLE::ThreadStateObject* ThreadObject, int* SignalPtr, void* info, void* ucontext);
   void MarkGuestExecutableRange(FEXCore::Core::InternalThreadState* Thread, uint64_t Start, uint64_t Length) override;
+  void WriteProtectMirrorsOfExecutableMemory(uint64_t Base, uint64_t Length);
   void InvalidateGuestCodeRange(FEXCore::Core::InternalThreadState* Thread, uint64_t Start, uint64_t Length) override;
   std::optional<FEXCore::ExecutableFileSectionInfo>
   LookupExecutableFileSection(FEXCore::Core::InternalThreadState* Thread, uint64_t GuestAddr) final override;
@@ -306,10 +307,6 @@ public:
 
   SourcecodeResolver* GetSourcecodeResolver() override {
     return this;
-  }
-
-  void SleepThread(FEXCore::Context::Context* CTX, FEXCore::Core::CpuStateFrame* Frame) override {
-    TM.SleepThread(CTX, Frame);
   }
 
   bool NeedXIDCheck() const {
@@ -407,6 +404,10 @@ private:
   do {                              \
     if (Result == 0) return -errno; \
     return Result;                  \
+  } while (0)
+#define SYSCALL_EFAULT_IF_NULL(Ptr)       \
+  do {                                    \
+    if ((Ptr) == nullptr) return -EFAULT; \
   } while (0)
 
 extern FEX::HLE::SyscallHandler* _SyscallHandler;

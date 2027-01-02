@@ -42,14 +42,31 @@
           "Enable expensive validation when loading code caches"
         ]
       },
+      "JITFeatures": {
+        "Type": "strenum",
+        "Default": "FEXCore::Config::JITFeatures::OFF",
+        "AffectsCodeGen": "true",
+        "Enums": {
+          "ENABLEX87FIP": "enablex87fip"
+        },
+        "Desc": [
+          "Allows controlling JIT features in the unified location",
+          "\toff: Default JIT features.",
+          "\tenablex87fip: Turns on the x87 FIP emulation feature"
+        ]
+      },
       "HostFeatures": {
         "Type": "strenum",
         "Default": "FEXCore::Config::HostFeatures::OFF",
         "AffectsCodeGen": "true",
         "Comment": "Technically affects codegen, but this is serialized elsewhere.",
         "Enums": {
+          "ENABLEPROSPECTIVE": "enableprospective",
+          "DISABLEPROSPECTIVE": "disableprospective",
           "ENABLESVE": "enablesve",
           "DISABLESVE": "disablesve",
+          "ENABLESVE2P1": "enablesve2p1",
+          "DISABLESVE2P1": "disablesve2p1",
           "ENABLEAVX": "enableavx",
           "DISABLEAVX": "disableavx",
           "ENABLEAFP": "enableafp",
@@ -78,6 +95,8 @@
           "DISABLEFRINTTS": "disablefrintts",
           "ENABLECRYPTO": "enablecrypto",
           "DISABLECRYPTO": "disablecrypto",
+          "ENABLESHA512": "enablesha512",
+          "DISABLESHA512": "disablesha512",
           "ENABLERPRES": "enablerpres",
           "DISABLERPRES": "disablerpres",
           "ENABLESVEBITPERM": "enablesvebitperm",
@@ -95,12 +114,18 @@
           "ENABLEI8MM": "enablei8mm",
           "DISABLEI8MM": "disablei8mm",
           "ENABLEDOTPROD": "enabledotprod",
-          "DISABLEDOTPROD": "disabledotprod"
+          "DISABLEDOTPROD": "disabledotprod",
+          "ENABLEBF16": "enablebf16",
+          "DISABLEBF16": "disablebf16",
+          "ENABLETPIDRRO": "enabletpidrro",
+          "DISABLETPIDRRO": "disabletpidrro"
         },
         "Desc": [
           "Allows controlling of the CPU features in the JIT.",
           "\toff: Default CPU features queried from CPU features",
+          "\t{enable,disable}prospective: Will enable or disable the use of prospective features, which are implemented ahead of physical x86 hardware and so should be considered experimental",
           "\t{enable,disable}sve: Will force enable or disable sve even if the host doesn't support it",
+          "\t{enable,disable}sve2p1: Will force enable or disable sve2.1 even if the host doesn't support it",
           "\t{enable,disable}avx: Will force enable or disable avx even if the host doesn't support it",
           "\t{enable,disable}afp: Will force enable or disable afp even if the host doesn't support it",
           "\t{enable,disable}lrcpc: Will force enable or disable lrcpc even if the host doesn't support it",
@@ -111,9 +136,11 @@
           "\t{enable,disable}clzero: Will force enable or disable clzero even if the host doesn't support it",
           "\t{enable,disable}atomics: Will force enable or disable ARMv8.1 LSE atomics even if the host doesn't support it",
           "\t{enable,disable}fcma: Will force enable or disable fcma even if the host doesn't support it",
+          "\t{enable,disable}frintts: Will force enable or disable frintts even if the host doesn't support it",
           "\t{enable,disable}flagm: Will force enable or disable flagm even if the host doesn't support it",
           "\t{enable,disable}flagm2: Will force enable or disable flagm2 even if the host doesn't support it",
           "\t{enable,disable}crypto: Will force enable or disable crypto extensions even if the host doesn't support it",
+          "\t{enable,disable}sha512: Will force enable or disable sha512 extensions even if the host doesn't support it",
           "\t{enable,disable}rpres: Will force enable or disable rpres even if the host doesn't support it",
           "\t{enable,disable}svebitperm: Will force enable or disable svebitperm even if the host doesn't support it",
           "\t{enable,disable}preserveallabi: Will force enable or disable preserve_all abi even if the host doesn't support it",
@@ -122,7 +149,9 @@
           "\t{enable,disable}sse4a: Will force enable or disable SSE4a even if the host doesn't support it",
           "\t{enable,disable}mops: Will force enable or disable FEAT_MOPS even if the host doesn't support it",
           "\t{enable,disable}i8mm: Will force enable or disable i8mm even if the host doesn't support it",
-          "\t{enable,disable}dotprod: Will force enable or disable dotprod even if the host doesn't support it"
+          "\t{enable,disable}dotprod: Will force enable or disable dotprod even if the host doesn't support it",
+          "\t{enable,disable}bf16: Will force enable or disable bf16 even if the host doesn't support it",
+          "\t{enable,disable}tpidrro: Will force enable or disable tpidrro for CPU index even if the host doesn't support it"
         ]
       },
       "SmallTSCScale": {
@@ -353,6 +382,15 @@
           "Lower numbers means more conservative memory savings.",
           "Can potentially introduce more stutters, more likely the higher the number.",
           "Don't have this number larger than the increase count!"
+        ]
+      },
+      "UndefinedFlagAcidTest": {
+        "Type": "bool",
+        "Default": "false",
+        "AffectsCodeGen": "true",
+        "Desc": [
+          "Ensures that all undefined flags generate consistent results",
+          "This is a useful test to determine if undefined flags are causing problems"
         ]
       }
     },
